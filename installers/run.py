@@ -39,6 +39,9 @@ def rehearse(dressrun, out, name, url, command):
 
 def main():
     dressrun, out = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    version = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout
+    (out / "system.txt").write_text(f"macOS {version}")
     rows = [line.split("\t") for line in (HERE / "list.tsv").read_text().splitlines()]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         reports = list(pool.map(lambda row: rehearse(dressrun, out, *row), rows))
