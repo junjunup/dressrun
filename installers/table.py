@@ -9,21 +9,28 @@ import sys
 ROOT = pathlib.Path(__file__).parent.parent
 HEAD = """# What install scripts do to your Mac
 
-These are the official install commands of some popular tools, each [rehearsed](installers/run.py) with
-dressrun on a clean Mac with {system} on {date}. The home folder had a `.zshrc` and a `.bash_profile`,
-and nothing else.
+These are the official install commands of {count} popular tools. Each was [rehearsed](installers/run.py) with
+dressrun on {date}, on a clean Mac: {system}.
+The home folder had a `.zshrc` and a `.bash_profile` of one line each.
+{check}
+Editing `.zshrc` is how most tools get onto your `PATH`, so there is nothing wrong with it. It is just good
+to know.
 
-Editing `.zshrc` is how most tools get onto your `PATH`, so there is nothing wrong with it. It is just
-good to know.
-
-| | Adds | Startup files it edits | Wanted, but was stopped |
-|---|---|---|---|
+| | Adds | Startup files | Wanted, but was stopped |
+|---|--:|---|---|
+"""
+CHECK = """
+**{count} got to the end. Then we ran them without dressrun, and {same} of them changed the same places in the
+home folder as in the rehearsal:** the same files, and the same new folders. (A new folder counts as one place.
+Its files were not compared one by one.)
 """
 TAIL = """
-A tool that was stopped has often not finished, so it may do more than you see here. {failed}
+¹ Ended early, because it wants more than the home folder. For real it does more than you see here.
+² Fails on this machine without dressrun as well.
 
 To add one, put its command into [`installers/list.tsv`](installers/list.tsv).
 """
+STARTUP = ["runs in every new shell", "starts when you log in"]
 
 
 def size(n):
@@ -42,13 +49,17 @@ def row(r):
     added = [c for c in r["changes"] if c["change"] == "added"]
     files = sum(c["files"] for c in added) + r["caches"]["files"]
     total = sum(c["bytes"] for c in added) + r["caches"]["bytes"]
-    startup = {n["path"] for n in r["notes"] if n["note"] in ["runs in every new shell", "starts when you log in"]}
-    startup = sorted(short(p) for p in startup)
-    stopped = [f"{s['action']} {code(short(s['target']))}" if s["target"] else s["action"] for s in r["stopped"]]
+    adds = f"{size(total)} in {files} file{'s' * (files != 1)}" if files else ""
+    notes = {n["path"] for n in r["notes"] if n["note"] in STARTUP}
+    edits = [code(short(c["path"])) for c in r["changes"] if c["path"] in notes and c["change"] == "changed"]
+    new = [code(short(p)) for p in sorted(notes - {c["path"] for c in r["changes"] if c["change"] == "changed"})]
+    startup = "; ".join(f"{verb} {', '.join(paths)}" for verb, paths in [("edits", edits), ("creates", new)] if paths)
+    stopped = [s for s in r["stopped"] if not s["target"].startswith("/private/var/folders/")]
+    stopped = [f"{s['action']} {code(short(s['target']))}" if s["target"] else s["action"] for s in stopped]
     more = f" and {len(stopped) - 3} more" if len(stopped) > 3 else ""
-    adds = f"{size(total)} in {files} file{'s' * (files != 1)}" if files else "nothing"
-    mark = "" if r["exit"] == 0 else " ¹"
-    return f"| [{r['name']}]({r['url']}){mark} | {adds} | {', '.join(map(code, startup)) or 'none'} | {', '.join(stopped[:3])}{more} |"
+    real = r.get("for_real", {}).get("exit")
+    mark = "" if r["exit"] == 0 else " ¹" if real == 0 or stopped else " ²"
+    return f"| [{r['name']}]({r['url']}){mark} | {adds} | {startup} | {', '.join(stopped[:3])}{more} |"
 
 
 def main():
@@ -58,11 +69,13 @@ def main():
     for r in reports:
         if "error" in r:
             print("left out:", r["name"], r["error"])
+    checked = [r["for_real"] for r in done if "for_real" in r and r["exit"] == 0]
+    same = sum(not c["only_said"] and not c["only_done"] for c in checked)
+    check = CHECK.format(same="all" if same == len(checked) else same, count=len(checked)) if checked else ""
     system = (results / "system.txt").read_text().strip()
-    failed = "¹ It ended with an error." if any(r["exit"] for r in done) else ""
-    text = HEAD.format(system=system, date=datetime.date.today()) + "\n".join(map(row, done)) + "\n" + TAIL.format(failed=failed)
-    (ROOT / "INSTALLERS.md").write_text(text)
-    print(len(done), "installers")
+    text = HEAD.format(count=len(done), system=system, date=datetime.date.today(), check=check)
+    (ROOT / "INSTALLERS.md").write_text(text + "\n".join(map(row, done)) + "\n" + TAIL)
+    print(len(done), "installers,", same, "of", len(checked), "as rehearsed")
 
 
 main()

@@ -16,6 +16,9 @@ your home folder. Then it shows you what changed in the copy, and asks whether t
   next to no disk space.
 - **Nothing to set up.** One small binary. No root, no Docker, no kernel extension.
 
+Does the show go like the rehearsal? We rehearsed [22 popular installers](INSTALLERS.md). The 17 that got
+to the end we then ran for real, and all of them changed the same places in the home folder.
+
 It is not only for installers. `dressrun npm install some-package` or `dressrun make install` work
 as well.
 
@@ -62,7 +65,8 @@ The [tests](tests/cli.rs) try to get around these.
   it can read files that are not on the list above. `--no-network` helps with that, though few
   installers work without.
 - **Installers that need root stop early.** You see where they wanted to go, but not what they would
-  have done next. The report says so.
+  have done next. Some, such as Homebrew's, only ask whether they may write somewhere, and give up
+  without trying. Then there is nothing to show but their own message.
 - **The second run may differ from the first.** The server could send something else.
 - **Programs that ignore `$HOME`** and look up your real home folder are stopped from writing there.
   You see the attempt in the report.

@@ -313,8 +313,12 @@ impl Report {
         if self.cwd_read_only {
             out.line(&[(YELLOW, "This folder is too large to copy, so the command could not write to it.")]);
         }
-        if self.exit != 0 && !self.attempts.is_empty() {
-            out.line(&[(YELLOW, "It failed, maybe because it was stopped. For real it may do more than this.")]);
+        if self.exit != 0 {
+            out.line(&[(YELLOW, "It failed. For real it may do more than this.")]);
+            if self.attempts.is_empty() {
+                let why = "Some programs ask the system first whether they may write somewhere, and give up if not.";
+                out.line(&[(DIM, why)]);
+            }
         }
         out.line(&[(BOLD, "Nothing in your home folder was changed.")]);
         out.out
