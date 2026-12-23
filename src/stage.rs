@@ -353,25 +353,28 @@ fn clone(from: &Path, to: &Path) -> io::Result<()> {
     fs::set_permissions(to, meta.permissions())
 }
 
-/// Remove a folder of ours, even if parts of it are read-only. Links are not followed.
+/// Remove a file or folder of ours, even if parts of it are read-only or locked. Links are not
+/// followed.
 fn remove_tree(path: &Path) {
-    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_dir()) {
-        let _ = fs::remove_file(path);
-        return;
-    }
-    if fs::remove_dir_all(path).is_ok() {
+    let remove = || match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path).is_ok(),
+        Ok(_) => fs::remove_file(path).is_ok(),
+        Err(_) => true,
+    };
+    if remove() {
         return;
     }
     let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push(entry.path());
-            }
+    while let Some(path) = stack.pop() {
+        if let Ok(name) = CString::new(path.as_os_str().as_bytes()) {
+            unsafe { libc::lchflags(name.as_ptr(), 0) };
+        }
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o700));
+            stack.extend(fs::read_dir(&path).into_iter().flatten().flatten().map(|e| e.path()));
         }
     }
-    let _ = fs::remove_dir_all(path);
+    remove();
 }
 
 /// Remove stages whose dressrun was killed before it could clean up.

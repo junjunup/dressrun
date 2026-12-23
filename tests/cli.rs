@@ -307,6 +307,20 @@ fn read_only_folders_can_be_cleaned_up() {
 }
 
 #[test]
+fn locked_files_can_be_cleaned_up() {
+    let home = Home::new();
+    home.write("d/locked", "1").write("top", "1");
+    let flags = |flag: &str| {
+        let files = [home.0.join("d/locked"), home.0.join("top"), home.0.join("d")];
+        assert!(Command::new("/usr/bin/chflags").arg(flag).args(files).status().unwrap().success());
+    };
+    flags("uchg");
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| home.run("cat ~/d/locked")));
+    flags("nouchg");
+    assert!(r.unwrap().changes().is_empty());
+}
+
+#[test]
 fn background_programs_are_ended() {
     let home = Home::new();
     let loops = "while :; do sleep 0.2; done";
