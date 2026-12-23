@@ -24,11 +24,13 @@ as well.
 ## Install
 
 ```sh
-cargo install --git https://github.com/junjunup/dressrun
+brew tap junjunup/dressrun https://github.com/junjunup/dressrun
+brew install dressrun
 ```
 
-Or take a binary from the [releases](https://github.com/junjunup/dressrun/releases). There is also
-an [install script](install.sh), and you know what to do with those.
+Or `cargo install --git https://github.com/junjunup/dressrun`, or a binary from the
+[releases](https://github.com/junjunup/dressrun/releases). There is also an
+[install script](install.sh), and you know what to do with those.
 
 Tested on macOS 15 and later.
 

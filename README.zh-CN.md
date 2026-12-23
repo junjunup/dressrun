@@ -21,10 +21,12 @@ dressrun 就是一次“彩排”：命令会真的执行，但在沙盒里，�
 ## 安装
 
 ```sh
-cargo install --git https://github.com/junjunup/dressrun
+brew tap junjunup/dressrun https://github.com/junjunup/dressrun
+brew install dressrun
 ```
 
-也可以从 [Releases](https://github.com/junjunup/dressrun/releases) 下载。在 macOS 15 及更高版本上测试。
+也可以用 `cargo install --git https://github.com/junjunup/dressrun`，或从
+[Releases](https://github.com/junjunup/dressrun/releases) 下载。在 macOS 15 及更高版本上测试。
 
 ## 它会告诉你
 

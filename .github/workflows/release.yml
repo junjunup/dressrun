@@ -41,3 +41,29 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Update the Homebrew formula
+        run: |
+          git fetch origin main && git switch main
+          mkdir -p Formula
+          scripts/formula.sh "${GITHUB_REF_NAME#v}" dist/SHA256SUMS > Formula/dressrun.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula
+          git commit -m "Homebrew: $GITHUB_REF_NAME"
+          git push
+  try:
+    # Install it like the README says.
+    needs: publish
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          brew tap junjunup/dressrun https://github.com/junjunup/dressrun
+          brew install dressrun
+          brew test dressrun
+          dressrun 'echo "export A=1" >> ~/.zprofile' | tee report
+          grep -q "export A=1" report
+          ! grep -q "export A=1" ~/.zprofile
+      - run: |
+          curl -fsSL https://raw.githubusercontent.com/junjunup/dressrun/main/install.sh | sh
+          ~/.local/bin/dressrun --version
