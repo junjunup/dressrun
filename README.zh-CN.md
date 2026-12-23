@@ -23,7 +23,7 @@ dressrun 就是一次“彩排”：命令会真的执行，但在沙盒里，�
 
 ```sh
 brew tap junjunup/dressrun https://github.com/junjunup/dressrun
-brew install dressrun
+brew install junjunup/dressrun/dressrun
 ```
 
 也可以用 `cargo install --git https://github.com/junjunup/dressrun`，或从

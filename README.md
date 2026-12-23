@@ -26,7 +26,7 @@ as well.
 
 ```sh
 brew tap junjunup/dressrun https://github.com/junjunup/dressrun
-brew install dressrun
+brew install junjunup/dressrun/dressrun
 ```
 
 Or `cargo install --git https://github.com/junjunup/dressrun`, or a binary from the
