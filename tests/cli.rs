@@ -32,7 +32,12 @@ impl Home {
 
     fn command(&self, cwd: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_dressrun"));
-        command.env("HOME", &self.0).env("SHELL", "/bin/bash").current_dir(self.0.join(cwd)).stdin(Stdio::null());
+        command
+            .env("HOME", &self.0)
+            .env("SHELL", "/bin/bash")
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .current_dir(self.0.join(cwd))
+            .stdin(Stdio::null());
         for name in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
             command.env_remove(name);
         }
