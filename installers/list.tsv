@@ -1,0 +1,22 @@
+Atuin	https://atuin.sh	curl --proto '=https' --tlsv1.2 -LsSf https://setup.atuin.sh | sh
+Bun	https://bun.sh	curl -fsSL https://bun.sh/install | bash
+Claude Code	https://claude.com/claude-code	curl -fsSL https://claude.ai/install.sh | bash
+Cursor CLI	https://cursor.com/cli	curl https://cursor.com/install -fsS | bash
+Deno	https://deno.com	curl -fsSL https://deno.land/install.sh | sh -s -- -y
+Fly.io	https://fly.io	curl -L https://fly.io/install.sh | sh
+Foundry	https://getfoundry.sh	curl -L https://foundry.paradigm.xyz | bash
+Homebrew	https://brew.sh	NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+mise	https://mise.jdx.dev	curl https://mise.run | sh
+nvm	https://github.com/nvm-sh/nvm	curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh | bash
+Oh My Zsh	https://ohmyz.sh	sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+Ollama	https://ollama.com	curl -fsSL https://ollama.com/install.sh | sh
+OpenCode	https://opencode.ai	curl -fsSL https://opencode.ai/install | bash
+Pixi	https://pixi.sh	curl -fsSL https://pixi.sh/install.sh | sh
+pnpm	https://pnpm.io	curl -fsSL https://get.pnpm.io/install.sh | sh -
+Poetry	https://python-poetry.org	curl -sSL https://install.python-poetry.org | python3 -
+Rustup	https://rustup.rs	curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+SDKMAN!	https://sdkman.io	curl -s "https://get.sdkman.io" | bash
+Starship	https://starship.rs	curl -sS https://starship.rs/install.sh | sh -s -- -y
+uv	https://docs.astral.sh/uv	curl -LsSf https://astral.sh/uv/install.sh | sh
+Volta	https://volta.sh	curl https://get.volta.sh | bash
+zoxide	https://github.com/ajeetdsouza/zoxide	curl -sSfL https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh | sh

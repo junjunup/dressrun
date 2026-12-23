@@ -1,0 +1,22 @@
+[package]
+name = "dressrun"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "See what an install script would do to your Mac, before it does it."
+license = "MIT"
+repository = "https://github.com/junjunup/dressrun"
+readme = "README.md"
+keywords = ["macos", "sandbox", "dry-run", "installer", "cli"]
+categories = ["command-line-utilities"]
+include = ["src/**", "tests/**", "README.md", "LICENSE"]
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+similar = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
