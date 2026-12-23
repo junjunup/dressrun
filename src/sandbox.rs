@@ -35,25 +35,32 @@ pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n");
     let stopped = format!("(with message \"{tag}\")");
 
-    let _ = writeln!(p, "(deny file-write* {stopped})");
+    // Everything that is in the folders for temporary files already belongs to someone else. The home
+    // folder may be in there as well, and the stage with it.
     let temp = temp_folders();
-    let _ = writeln!(p, "(allow file-write* {})", subpaths(&temp));
-    let theirs: Vec<PathBuf> = temp
-        .iter()
-        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
-        .map(|entry| entry.path())
-        .collect();
-    for rule in below_any(theirs) {
-        let _ = writeln!(p, "(deny file-write* {stopped} {rule})");
+    let entries = temp.iter().flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten());
+    let (around, theirs): (Vec<_>, Vec<_>) = entries.map(|e| e.path()).partition(|p| stage.root.starts_with(p));
+    let root = quote(&stage.root);
+    let mut theirs = below_any(theirs);
+    theirs
+        .extend(around.iter().map(|p| format!("(require-all (subpath {}) (require-not (subpath {root})))", quote(p))));
+    // - Linking gives a file a second name. If that is on the stage, the file can be written to. Both
+    //   names are checked, and one rule has to allow both.
+    // - macOS also wants both names to have the same rights in all other respects. That is why these
+    //   operations have to have the same rules, or nothing could be linked at all.
+    // - Outbound means Unix sockets here. Docker, for one, does anything asked of it through its socket.
+    for (operation, all) in [("file-write*", ""), ("file-link", ""), ("network-outbound", " (remote unix-socket)")] {
+        let _ = writeln!(p, "(deny {operation} {stopped}{all})");
+        let _ = writeln!(p, "(allow {operation} (subpath {root}) {})", subpaths(&temp));
+        for rule in &theirs {
+            let _ = writeln!(p, "(deny {operation} {stopped} {rule})");
+        }
     }
-    let own = subpaths(std::slice::from_ref(&stage.root));
-    let _ = writeln!(p, "(allow file-write* {own})");
+    p.push_str("(allow network-outbound (literal \"/private/var/run/mDNSResponder\"))\n");
     p.push_str(
         "(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\")\n  \
          (literal \"/dev/ptmx\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/(ttys|fd/)\"))\n",
     );
-    // A second name for a file off the stage would make it writable.
-    let _ = writeln!(p, "(deny file-link {stopped})\n(allow file-link {own})");
 
     if !stage.secrets.is_empty() {
         let _ = writeln!(p, "(deny file-read-data {stopped} {})", subpaths(&stage.secrets));
@@ -67,9 +74,6 @@ pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
     let helpers: String = HELPERS.iter().map(|h| format!(" (literal {})", quote(h.as_ref()))).collect();
     let _ = writeln!(p, "(deny process-exec {stopped}{helpers})");
 
-    // Docker, for one, does anything asked of it through its socket.
-    let _ = writeln!(p, "(deny network-outbound {stopped} (remote unix-socket))");
-    let _ = writeln!(p, "(allow network-outbound (literal \"/private/var/run/mDNSResponder\") {own})");
     if !network {
         let _ = writeln!(p, "(deny network-outbound {stopped} (remote ip))");
     }

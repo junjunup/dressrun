@@ -249,11 +249,27 @@ fn others_temporary_files_are_safe_and_new_ones_work() {
     let theirs = env::temp_dir().join(format!("dressrun-theirs-{}", process::id()));
     fs::write(&theirs, "original").unwrap();
     let home = Home::new();
-    let r = home
-        .run(&format!("rm -f {0}; echo x > {0}; f=$(mktemp) && echo x > $f && rm $f && echo works", theirs.display()));
+    let r = home.run(&format!(
+        "rm -f {0}; echo x > {0}; ln {0} ~/hard && echo x > ~/hard
+         f=$(mktemp) && echo x > $f && ln $f ~/linked && rm $f && echo works",
+        theirs.display()
+    ));
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "original");
     fs::remove_file(theirs).unwrap();
     assert!(r.stderr.contains("works"), "{}", r.stderr);
+    assert_eq!(r.changes(), ["added linked"]);
+}
+
+#[test]
+fn a_failure_is_explained() {
+    let theirs = env::temp_dir().canonicalize().unwrap().join(format!("dressrun-theirs-too-{}", process::id()));
+    fs::write(&theirs, "original").unwrap();
+    let home = Home::new();
+    let quiet = home.run(&format!("echo x > {}; true", theirs.display()));
+    let failed = home.run(&format!("echo x > {}", theirs.display()));
+    fs::remove_file(&theirs).unwrap();
+    assert!(quiet.stopped().is_empty(), "{:?}", quiet.stopped());
+    assert_eq!(failed.stopped(), [format!("write {}", theirs.display())]);
 }
 
 #[test]

@@ -162,7 +162,7 @@ fn rehearse(o: &Options, stage: &Stage, shown: String, cwd: PathBuf) -> Result<R
 
     let left_running = end_leftovers(stage);
     let log_complete = watcher.sync(Duration::from_secs(4)) && ready;
-    let attempts = report::attempts(&stage.real_home, &watcher.finish());
+    let attempts = report::attempts(&stage.real_home, &watcher.finish(), !status.success());
     let after = changes::snapshot(stage);
     let changes = changes::compare(stage, &before, &after);
     let commands = report::new_commands(stage, &before, &after);

@@ -150,16 +150,18 @@ fn which(name: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
-pub fn attempts(home: &Path, stopped: &[Stopped]) -> Vec<Attempt> {
+/// Programs try to update shared temporary files, such as those of `xcrun`, and do without. That is
+/// only of interest if the command `failed`.
+pub fn attempts(home: &Path, stopped: &[Stopped], failed: bool) -> Vec<Attempt> {
     let mut all: BTreeMap<(&str, String), BTreeSet<String>> = BTreeMap::new();
     for s in stopped {
         let path = Path::new(&s.target);
         let action = match &*s.operation {
-            // Shared files for temporary data; programs do without.
-            _ if is_temporary(path) && !path.starts_with(home) || path.starts_with("/dev") => continue,
+            _ if is_temporary(path) && !path.starts_with(home) && !failed => continue,
+            _ if path.starts_with("/dev") => continue,
             "file-write-unlink" => "delete",
             op if op.starts_with("file-write") => "write",
-            "file-link" => "link to",
+            "file-link" | "forbidden-link-priv" => "link to",
             op if op.starts_with("file-read") => "read",
             "process-exec" => "run",
             "user-preference-write" => "change the settings of",
@@ -173,6 +175,8 @@ pub fn attempts(home: &Path, stopped: &[Stopped]) -> Vec<Attempt> {
         let target = match action {
             "run" => path.file_name().map_or(s.target.clone(), |n| n.to_string_lossy().into_owned()),
             "signal another program" | "use the clipboard" => String::new(),
+            // This one names the link as well.
+            _ if s.operation == "forbidden-link-priv" => s.target.split(" /").next().unwrap_or_default().into(),
             _ => s.target.clone(),
         };
         all.entry((action, target)).or_default().insert(s.program.clone());
@@ -324,6 +328,7 @@ impl Report {
         let name = out.path(&change.path) + if change.folder { "/" } else { "" };
         let of = |sign| change.lines.iter().filter(|(s, _)| *s == sign).count();
         let size = match (change.what, change.folder) {
+            (_, true) if change.files == 0 => "empty".into(),
             (_, true) => format!("{}, {}", count(change.files, "file"), bytes(change.bytes)),
             (What::Changed, _) if !change.lines.is_empty() => match (of('+'), of('-')) {
                 (added, 0) => format!("{} added", count(added, "line")),
@@ -498,16 +503,15 @@ mod tests {
             target: target.into(),
             program: "p".into(),
         };
-        let all = attempts(
-            Path::new("/Users/me"),
-            &[
-                s("file-write-create", "/private/var/folders/x/T/xcrun_db"),
-                s("file-write-data", "/opt/a"),
-                s("file-write-create", "/opt/a"),
-                s("process-exec", "/usr/bin/sudo"),
-            ],
-        );
+        let stopped = [
+            s("file-write-create", "/private/var/folders/x/T/xcrun_db"),
+            s("file-write-data", "/opt/a"),
+            s("file-write-create", "/opt/a"),
+            s("process-exec", "/usr/bin/sudo"),
+        ];
+        let all = attempts(Path::new("/Users/me"), &stopped, false);
         let all: Vec<_> = all.iter().map(|a| (a.action, &*a.target)).collect();
         assert_eq!(all, [("run", "sudo"), ("write", "/opt/a")]);
+        assert_eq!(attempts(Path::new("/Users/me"), &stopped, true).len(), 3);
     }
 }
