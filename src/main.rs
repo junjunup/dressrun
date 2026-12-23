@@ -132,10 +132,10 @@ fn present(o: &Options, report: &Report, color: bool) -> (i32, bool) {
         return (report.exit, false);
     }
     let terminal = io::stdout().is_terminal();
-    print!("\n{}", report.text(terminal && color, o.full));
+    print!("\n{}", report.text(terminal && color, columns().filter(|_| terminal), o.full));
     let _ = io::stdout().flush();
     let ask = o.ask && terminal && io::stdin().is_terminal();
-    (report.exit, ask && confirm("Run it for real? [y/N] "))
+    (report.exit, ask && confirm("\nRun it for real? [y/N] "))
 }
 
 fn rehearse(o: &Options, stage: &Stage, shown: String, cwd: PathBuf) -> Result<Report, String> {
@@ -307,6 +307,13 @@ fn check_sandbox() -> Result<(), String> {
         return Ok(());
     }
     Err("cannot start a sandbox. Is this already running in one, for example that of an AI agent?".into())
+}
+
+/// The width of the terminal.
+fn columns() -> Option<usize> {
+    let mut size: libc::winsize = unsafe { mem::zeroed() };
+    let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &raw mut size) } == 0;
+    (ok && size.ws_col >= 40).then_some(size.ws_col.into())
 }
 
 fn confirm(question: &str) -> bool {

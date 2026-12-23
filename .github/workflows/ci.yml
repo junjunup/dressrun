@@ -5,39 +5,25 @@ on:
   pull_request:
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   lint:
-    runs-on: macos-latest
+    # Checking does not need a Mac, and those are often hard to get.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-latest]
+        os: [macos-15, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
-  installers:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked --release
-      - run: python3 installers/run.py target/release/dressrun results
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: installers
-          path: results/*.*

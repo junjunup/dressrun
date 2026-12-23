@@ -1,0 +1,31 @@
+# Rehearses the installers in installers/list.tsv on a clean Mac, which is also a test against the
+# real world, and records the demo for the README. Download the results from the run.
+name: installers
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install --locked --path .
+      - run: python3 installers/run.py ~/.cargo/bin/dressrun results
+      - if: always()
+        uses: junjunup/svhs@v0.1.0
+      - if: always()
+        run: |
+          printf 'alias ll="ls -l"\n' > ~/.zshrc
+          env -i HOME="$HOME" SHELL=/bin/zsh TERM=xterm-256color LANG=en_US.UTF-8 \
+            PATH="$HOME/.cargo/bin:$RUNNER_TEMP/svhs:/usr/bin:/bin:/usr/sbin:/sbin" svhs docs/demo.tape
+          cp docs/demo.svg results/
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results
+          path: results/*.*

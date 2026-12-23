@@ -215,9 +215,15 @@ impl Report {
         })
     }
 
-    pub fn text(&self, color: bool, full: bool) -> String {
-        let mut out =
-            Text { out: String::new(), color, home: self.home.to_string_lossy().into_owned(), cwd: self.cwd.clone() };
+    /// `columns` is the width of the terminal, if it is one.
+    pub fn text(&self, color: bool, columns: Option<usize>, full: bool) -> String {
+        let mut out = Text {
+            out: String::new(),
+            color,
+            columns: columns.filter(|_| !full),
+            home: self.home.to_string_lossy().into_owned(),
+            cwd: self.cwd.clone(),
+        };
         let max = if full { usize::MAX } else { MAX_ITEMS };
 
         let verdict = if self.exit == 0 { String::new() } else { format!(", exit code {}", self.exit) };
@@ -241,9 +247,17 @@ impl Report {
 
         if !self.commands.is_empty() {
             out.title("New commands");
-            for c in self.commands.iter().take(max) {
-                let existing = c.existing.as_deref().map(|p| format!("  you already have {}", out.path(p)));
-                out.line(&[(PLAIN, "    "), (PLAIN, &clean(&c.name)), (YELLOW, &existing.unwrap_or_default())]);
+            let (known, new): (Vec<_>, Vec<_>) = self.commands.iter().take(max).partition(|c| c.existing.is_some());
+            if !new.is_empty() {
+                let names = new.iter().map(|c| clean(&c.name)).collect::<Vec<_>>().join(", ");
+                out.line(&[(PLAIN, &format!("    {names}"))]);
+            }
+            for c in known {
+                let existing = c.existing.as_deref().map(|p| out.path(p)).unwrap_or_default();
+                out.line(&[
+                    (PLAIN, &format!("    {}", clean(&c.name))),
+                    (YELLOW, &format!("  you already have {existing}")),
+                ]);
             }
             out.more(self.commands.len(), max);
         }
@@ -330,7 +344,7 @@ impl Report {
         if change.what == What::Changed || note.is_some() || full {
             let max = if full { usize::MAX } else { MAX_LINES };
             for (sign, line) in change.lines.iter().filter(|(_, l)| !l.trim().is_empty()).take(max) {
-                let line: String = clean(line).chars().take(if full { usize::MAX } else { 110 }).collect();
+                let line = clean(line);
                 let color = if *sign == '+' { GREEN } else { RED };
                 out.line(&[(color, &format!("      {sign} {line}"))]);
             }
@@ -357,13 +371,27 @@ const YELLOW: &str = "33";
 struct Text {
     out: String,
     color: bool,
+    columns: Option<usize>,
     home: String,
     cwd: PathBuf,
 }
 
 impl Text {
     fn line(&mut self, parts: &[(&str, &str)]) {
+        let mut left = self.columns.unwrap_or(usize::MAX);
         for (color, text) in parts.iter().filter(|(_, t)| !t.is_empty()) {
+            let length = text.chars().count();
+            let cut: String;
+            let text = if length > left {
+                cut = text.chars().take(left.saturating_sub(1)).chain(['…']).collect();
+                &cut
+            } else {
+                *text
+            };
+            if left == 0 {
+                break;
+            }
+            left -= length.min(left);
             if self.color && !color.is_empty() {
                 let _ = write!(self.out, "\x1b[{color}m{text}\x1b[0m");
             } else {
@@ -441,6 +469,19 @@ mod tests {
     #[test]
     fn terminal_controls_are_defused() {
         assert_eq!(clean("a\x1b[2Jb\tc\u{202e}d"), "a\u{fffd}[2Jb c\u{fffd}d");
+    }
+
+    #[test]
+    fn long_lines_are_cut_to_the_terminal() {
+        let cut = |columns| {
+            let mut t = Text { out: String::new(), color: false, columns, home: "/h".into(), cwd: "/c".into() };
+            t.line(&[(PLAIN, "abc"), (DIM, "defg")]);
+            t.out
+        };
+        assert_eq!(
+            [cut(None), cut(Some(7)), cut(Some(6)), cut(Some(3))],
+            ["abcdefg\n", "abcdefg\n", "abcde…\n", "abc\n"]
+        );
     }
 
     #[test]

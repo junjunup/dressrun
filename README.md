@@ -30,7 +30,7 @@ cargo install --git https://github.com/junjunup/dressrun
 Or take a binary from the [releases](https://github.com/junjunup/dressrun/releases). There is also
 an [install script](install.sh), and you know what to do with those.
 
-Needs macOS 14 or later.
+Tested on macOS 15 and later.
 
 ## What it tells you
 

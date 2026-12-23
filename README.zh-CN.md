@@ -24,7 +24,7 @@ dressrun 就是一次“彩排”：命令会真的执行，但在沙盒里，�
 cargo install --git https://github.com/junjunup/dressrun
 ```
 
-也可以从 [Releases](https://github.com/junjunup/dressrun/releases) 下载。需要 macOS 14 或更高版本。
+也可以从 [Releases](https://github.com/junjunup/dressrun/releases) 下载。在 macOS 15 及更高版本上测试。
 
 ## 它会告诉你
 
