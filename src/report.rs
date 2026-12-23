@@ -294,6 +294,7 @@ impl Report {
                 out.title("It talked to");
                 let mut hosts = hosts.clone();
                 hosts.sort_by_key(|h| std::cmp::Reverse(h.bytes));
+                let width = hosts.iter().take(max).map(|h| h.name.chars().count()).max().unwrap_or(0);
                 for h in hosts.iter().take(max) {
                     let name = format!("    {:width$}", clean(&h.name));
                     out.line(&[(PLAIN, &name), (DIM, &format!("  {}", bytes(h.bytes)))]);

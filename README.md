@@ -4,9 +4,7 @@
 
 [简体中文](README.zh-CN.md)
 
-```console
-$ dressrun 'curl -fsSL https://example.com/install.sh | bash'
-```
+![dressrun shows what the Bun installer would change, and asks whether to run it](docs/demo.svg)
 
 dressrun is a dress rehearsal. It runs the command for real, but in a sandbox and with a copy of
 your home folder. Then it shows you what changed in the copy, and asks whether to do it for real.

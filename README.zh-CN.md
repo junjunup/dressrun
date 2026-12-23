@@ -4,9 +4,7 @@
 
 [English](README.md)
 
-```console
-$ dressrun 'curl -fsSL https://example.com/install.sh | bash'
-```
+![dressrun 列出 Bun 安装脚本会改什么，再问要不要正式执行](docs/demo.svg)
 
 dressrun 就是一次“彩排”：命令会真的执行，但在沙盒里，用的是你主目录的副本。跑完后它告诉你副本里
 变了什么，再问你要不要正式来一遍。
