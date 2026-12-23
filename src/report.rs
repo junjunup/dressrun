@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::changes::{Change, Kind, Snapshot, What, below};
 use crate::proxy::Host;
-use crate::sandbox::is_temporary;
+use crate::sandbox::{CLIPBOARD, is_temporary};
 use crate::stage::Stage;
 use crate::watch::Stopped;
 
@@ -167,11 +167,12 @@ pub fn attempts(home: &Path, stopped: &[Stopped]) -> Vec<Attempt> {
             "lsopen" => "open an app or a web page",
             "signal" => "signal another program",
             "network-outbound" => "connect to",
+            "mach-lookup" if s.target == CLIPBOARD => "use the clipboard",
             _ => "do",
         };
         let target = match action {
             "run" => path.file_name().map_or(s.target.clone(), |n| n.to_string_lossy().into_owned()),
-            "signal another program" => String::new(),
+            "signal another program" | "use the clipboard" => String::new(),
             _ => s.target.clone(),
         };
         all.entry((action, target)).or_default().insert(s.program.clone());

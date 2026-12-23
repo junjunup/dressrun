@@ -8,7 +8,8 @@ use std::{fmt::Write, fs};
 
 use crate::stage::Stage;
 
-/// Programs that get things done outside the sandbox, or as root.
+/// Programs that get things done outside the sandbox, or as root. A copy of one does not get around
+/// this: macOS does not run copies of its own programs that hold special rights.
 const HELPERS: &[&str] = &[
     "/bin/launchctl",
     "/usr/bin/osascript",
@@ -18,7 +19,16 @@ const HELPERS: &[&str] = &[
     "/usr/bin/crontab",
     "/usr/bin/at",
     "/usr/bin/batch",
+    "/usr/bin/shortcuts",
+    "/usr/bin/automator",
+    "/usr/bin/tccutil",
+    "/usr/bin/tmutil",
+    "/usr/sbin/diskutil",
+    "/usr/sbin/networksetup",
 ];
+
+/// The service that holds the clipboard.
+pub const CLIPBOARD: &str = "com.apple.pasteboard.1";
 
 /// `tag` ends up in the log next to everything that was stopped. Later rules win.
 pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
@@ -53,6 +63,7 @@ pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
         let _ = writeln!(p, "(deny {operation} {stopped})");
     }
     p.push_str("(allow signal (target same-sandbox))\n");
+    let _ = writeln!(p, "(deny mach-lookup {stopped} (global-name \"{CLIPBOARD}\"))");
     let helpers: String = HELPERS.iter().map(|h| format!(" (literal {})", quote(h.as_ref()))).collect();
     let _ = writeln!(p, "(deny process-exec {stopped}{helpers})");
 

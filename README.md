@@ -51,10 +51,10 @@ Tested on macOS 15 and later.
 | Writing | Anywhere but the copy and new temporary files |
 | Reading | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gh`, keychains, browser profiles and [others](src/stage.rs) |
 | Environment | Variables that look like tokens, keys or passwords are left out |
-| Programs | `sudo`, `launchctl`, `osascript`, `crontab` |
-| Other apps | Signals, Apple events, opening apps, changing `defaults`, Unix sockets such as Docker's |
+| Programs | `sudo`, `launchctl`, `osascript`, `crontab`, `diskutil` and [a few more](src/sandbox.rs) |
+| Other apps | The clipboard, signals, Apple events, opening apps, changing `defaults`, Unix sockets such as Docker's |
 
-Each of these has a [test](tests/cli.rs) that tries to get around it.
+The [tests](tests/cli.rs) try to get around these.
 
 ## What it cannot do
 

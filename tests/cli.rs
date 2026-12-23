@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -197,7 +198,8 @@ fn nothing_gets_done_outside_the_sandbox() {
     let mut victim = Command::new("/bin/sleep").arg("60").spawn().unwrap();
     let home = Home::new();
     let r = home.run(&format!(
-        "sudo -n true; launchctl list; osascript -e 1; crontab -l; open -g -a TextEdit
+        "sudo -n true; launchctl list; osascript -e 1; crontab -l; open -g -a TextEdit; diskutil list
+         cp /bin/launchctl copy && ./copy list && echo 'the copy works'; echo \"clipboard: [$(pbpaste)]\"
          defaults write com.dressrun.test k v; kill {}; true",
         victim.id()
     ));
@@ -207,16 +209,34 @@ fn nothing_gets_done_outside_the_sandbox() {
     assert!(alive, "the command could end other programs");
     let defaults = Command::new("/usr/bin/defaults").args(["read", "com.dressrun.test"]).output().unwrap();
     assert!(!defaults.status.success(), "the command could change settings");
+    assert!(!r.stderr.contains("the copy works"), "{}", r.stderr);
+    assert!(r.stderr.contains("clipboard: []"));
     let expected = [
         "change the settings of com.dressrun.test",
         "open an app or a web page",
         "run crontab",
+        "run diskutil",
         "run launchctl",
         "run osascript",
         "run sudo",
         "signal another program",
+        "use the clipboard",
     ];
     assert_eq!(r.stopped(), expected);
+}
+
+/// Docker does anything it is asked to through such a socket.
+#[test]
+fn local_services_are_out_of_reach() {
+    let home = Home::new();
+    let listener = UnixListener::bind(home.0.join("s")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let real = home.0.join("s");
+    let mut command = home.command("");
+    let output = command.args(["--json", &format!("echo hi | nc -U {}", real.display())]).output().unwrap();
+    assert!(listener.accept().is_err(), "the command could connect");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["stopped"][0]["action"], "connect to", "{json}");
 }
 
 #[test]
