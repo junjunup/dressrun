@@ -7,11 +7,13 @@ use std::{env, fs};
 
 use serde_json::{Value, json};
 
-use crate::changes::{Change, Kind, Snapshot, What, below};
+use crate::changes::{Change, Entry, Kind, Snapshot, What};
+use crate::keep::{self, Receipt, Step};
 use crate::proxy::Host;
 use crate::sandbox::{CLIPBOARD, is_temporary};
+use crate::script::Script;
 use crate::stage::Stage;
-use crate::watch::Stopped;
+use crate::watch::Event;
 
 /// Lists are cut here unless `--full` is given.
 const MAX_ITEMS: usize = 15;
@@ -19,19 +21,24 @@ const MAX_LINES: usize = 12;
 
 pub struct Report {
     pub command: String,
+    /// What the command downloaded and ran, if it is of that kind.
+    pub script: Option<Script>,
     pub exit: i32,
+    /// From start to report, not only the command.
     pub seconds: f64,
     pub home: PathBuf,
     pub cwd: PathBuf,
     pub changes: Vec<Change>,
-    /// Files that were added to caches: how many, and their size.
-    pub caches: (usize, u64),
+    /// Changes in folders for caches.
+    pub caches: Vec<Change>,
     /// Paths with a meaning beyond themselves, such as `.zshrc`, and that meaning.
-    pub notes: BTreeMap<PathBuf, &'static str>,
+    pub notes: Notes,
     pub commands: Vec<NewCommand>,
     pub attempts: Vec<Attempt>,
     /// None if they could not be watched.
     pub hosts: Option<Vec<Host>>,
+    /// Connections that did not go through our proxy.
+    pub direct: Vec<Direct>,
     pub left_running: Vec<String>,
     pub hidden_env: Vec<String>,
     pub cwd_read_only: bool,
@@ -53,10 +60,21 @@ pub struct Attempt {
     pub programs: BTreeSet<String>,
 }
 
+/// All we know about a connection that did not go through our proxy.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Direct {
+    pub port: String,
+    /// To this Mac.
+    pub local: bool,
+    pub programs: BTreeSet<String>,
+}
+
 const SHELL: &str = "runs in every new shell";
 const LOGIN: &str = "starts when you log in";
 const GIT: &str = "applies to all your repositories";
 const AGENT: &str = "steers your AI agent";
+const REPLACED: &str = "replaces the one you have";
+const HIDDEN: &str = "contains programs, in a folder for caches";
 
 fn note(rel: &Path) -> Option<&'static str> {
     let shell = [
@@ -64,6 +82,8 @@ fn note(rel: &Path) -> Option<&'static str> {
         ".zprofile",
         ".zshenv",
         ".zlogin",
+        ".zlogout",
+        ".bash_logout",
         ".bashrc",
         ".bash_profile",
         ".bash_login",
@@ -80,7 +100,8 @@ fn note(rel: &Path) -> Option<&'static str> {
     ];
     let is = |list: &[&str]| list.iter().any(|p| rel == Path::new(p));
     let in_folder = |folder: &str| rel.starts_with(folder) && rel != Path::new(folder);
-    if is(&shell) || in_folder(".config/fish/conf.d") {
+    let in_custom = rel.parent() == Some(Path::new(".oh-my-zsh/custom")) && rel.extension().is_some_and(|e| e == "zsh");
+    if is(&shell) || in_folder(".config/fish/conf.d") || in_custom {
         Some(SHELL)
     } else if in_folder("Library/LaunchAgents") {
         Some(LOGIN)
@@ -97,23 +118,34 @@ fn is_cache(rel: &Path) -> bool {
     [".cache", "Library/Caches", "Library/Logs", ".npm/_cacache", ".npm/_logs"].iter().any(|c| rel.starts_with(c))
 }
 
-/// Take the changes to caches out of the list and add them up.
-pub fn split_caches(home: &Path, changes: Vec<Change>) -> (Vec<Change>, (usize, u64)) {
-    let (caches, rest): (Vec<_>, Vec<_>) =
-        changes.into_iter().partition(|c| c.path.strip_prefix(home).is_ok_and(is_cache));
-    let sum = caches.iter().filter(|c| c.what != What::Removed);
-    (rest, sum.fold((0, 0), |(n, bytes), c| (n + c.files, bytes + c.bytes)))
+/// Take the changes to caches out of the list, unless there is something to say about them.
+pub fn split_caches(home: &Path, changes: Vec<Change>, notes: &Notes) -> (Vec<Change>, Vec<Change>) {
+    let cache = |c: &Change| c.path.strip_prefix(home).is_ok_and(is_cache) && !notes.contains_key(&c.path);
+    let (caches, rest) = changes.into_iter().partition(cache);
+    (rest, caches)
 }
 
-pub fn notes(stage: &Stage, changes: &[Change], after: &Snapshot) -> BTreeMap<PathBuf, &'static str> {
-    let mut notes = BTreeMap::new();
+pub type Notes = BTreeMap<PathBuf, &'static str>;
+
+pub fn notes(stage: &Stage, changes: &[Change], after: &Snapshot) -> Notes {
+    let mut notes = Notes::new();
+    let program = |e: &Entry| e.kind == Kind::File && e.mode & 0o111 != 0;
     for change in changes {
         let Ok(rel) = change.path.strip_prefix(&stage.real_home) else { continue };
+        let staged = stage.home.join(rel);
+        let entry = after.get(&staged);
+        if is_cache(rel) && (entry.is_some_and(program) || after.below(&staged).any(|(_, e)| program(e))) {
+            notes.insert(change.path.clone(), HIDDEN);
+        }
+        let in_bin = rel.parent().is_some_and(|p| p.ends_with("bin"));
+        if change.what == What::Changed && entry.is_some_and(|e| program(e) || e.kind == Kind::Link && in_bin) {
+            notes.insert(change.path.clone(), REPLACED);
+        }
         if let Some(note) = note(rel) {
             notes.insert(change.path.clone(), note);
         }
         if change.folder && change.what == What::Added {
-            for (path, entry) in below(after, &stage.home.join(rel)) {
+            for (path, entry) in after.below(&staged) {
                 let inner = path.strip_prefix(&stage.home).unwrap_or(path);
                 if let Some(note) = note(inner).filter(|_| entry.kind != Kind::Folder) {
                     notes.insert(stage.real_home.join(inner), note);
@@ -127,10 +159,10 @@ pub fn notes(stage: &Stage, changes: &[Change], after: &Snapshot) -> BTreeMap<Pa
 /// Programs that were put into a `bin` folder.
 pub fn new_commands(stage: &Stage, before: &Snapshot, after: &Snapshot) -> Vec<NewCommand> {
     let mut commands: Vec<NewCommand> = Vec::new();
-    for (path, entry) in after {
+    for (path, entry) in after.iter() {
         let Ok(rel) = path.strip_prefix(&stage.home) else { continue };
         let in_bin = path.parent().is_some_and(|p| p.ends_with("bin")) && rel.components().count() <= 3;
-        if !in_bin || before.contains_key(path) || fs::symlink_metadata(stage.real_path(path)).is_ok() {
+        if !in_bin || before.contains(path) || fs::symlink_metadata(stage.real_path(path)).is_ok() {
             continue;
         }
         let runs = match entry.kind {
@@ -152,7 +184,7 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// Programs try to update shared temporary files, such as those of `xcrun`, and do without. That is
 /// only of interest if the command `failed`.
-pub fn attempts(home: &Path, stopped: &[Stopped], failed: bool) -> Vec<Attempt> {
+pub fn attempts(home: &Path, stopped: &[Event], failed: bool) -> Vec<Attempt> {
     let mut all: BTreeMap<(&str, String), BTreeSet<String>> = BTreeMap::new();
     for s in stopped {
         let path = Path::new(&s.target);
@@ -184,10 +216,27 @@ pub fn attempts(home: &Path, stopped: &[Stopped], failed: bool) -> Vec<Attempt> 
     all.into_iter().map(|((action, target), programs)| Attempt { action, target, programs }).collect()
 }
 
+pub fn direct(reported: &[Event]) -> Vec<Direct> {
+    let mut all: BTreeMap<(bool, String), BTreeSet<String>> = BTreeMap::new();
+    for e in reported.iter().filter(|e| e.operation == "network-outbound") {
+        let port = e.target.rsplit(':').next().unwrap_or_default().to_string();
+        all.entry((e.local, port)).or_default().insert(e.program.clone());
+    }
+    all.into_iter().map(|((local, port), programs)| Direct { port, local, programs }).collect()
+}
+
 impl Report {
+    /// A path as people write it.
+    pub fn short(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(rel) => format!("~/{}", clean(&rel.to_string_lossy())),
+            Err(_) => clean(&path.to_string_lossy()),
+        }
+    }
+
     pub fn json(&self) -> Value {
         let path = |p: &Path| p.to_string_lossy().into_owned();
-        let changes = self.changes.iter().map(|c| {
+        let change = |c: &Change| {
             json!({
                 "change": match c.what { What::Added => "added", What::Changed => "changed", What::Removed => "removed" },
                 "path": path(&c.path),
@@ -196,13 +245,14 @@ impl Report {
                 "bytes": c.bytes,
                 "lines": c.lines.iter().map(|(sign, line)| format!("{sign}{line}")).collect::<Vec<_>>(),
             })
-        });
+        };
         json!({
             "command": self.command,
             "exit": self.exit,
             "seconds": (self.seconds * 100.0).round() / 100.0,
-            "changes": changes.collect::<Vec<_>>(),
-            "caches": { "files": self.caches.0, "bytes": self.caches.1 },
+            "script": self.script.as_ref().and_then(|s| s.text().ok()),
+            "changes": self.changes.iter().map(change).collect::<Vec<_>>(),
+            "caches": self.caches.iter().map(change).collect::<Vec<_>>(),
             "notes": self.notes.iter().map(|(p, note)| json!({ "path": path(p), "note": note })).collect::<Vec<_>>(),
             "commands": self.commands.iter().map(|c| json!({
                 "name": c.name, "existing": c.existing.as_deref().map(path),
@@ -214,6 +264,9 @@ impl Report {
             "hosts": self.hosts.as_ref().map(|hosts| hosts.iter().map(|h| json!({
                 "name": h.name, "bytes": h.bytes,
             })).collect::<Vec<_>>()),
+            "direct_connections": self.direct.iter().map(|d| json!({
+                "port": d.port, "this_mac": d.local, "programs": d.programs,
+            })).collect::<Vec<_>>(),
             "left_running": self.left_running,
             "hidden_env": self.hidden_env,
             "cwd_read_only": self.cwd_read_only,
@@ -232,21 +285,30 @@ impl Report {
         let max = if full { usize::MAX } else { MAX_ITEMS };
 
         let verdict = if self.exit == 0 { String::new() } else { format!(", exit code {}", self.exit) };
-        out.line(&[(BOLD, "Rehearsed"), (DIM, &format!(" in {:.1}s{verdict}", self.seconds))]);
+        out.line(&[(BOLD, "Tried on a copy"), (DIM, &format!(" in {:.1}s{verdict}", self.seconds))]);
 
-        if self.changes.is_empty() && self.caches.0 == 0 {
-            out.title("It would change no files");
+        if self.changes.is_empty() && self.caches.is_empty() {
+            out.title("It changed no files");
         } else {
-            out.title("It would change");
+            out.title("It changed");
         }
-        let width = self.changes.iter().take(max).map(|c| out.path(&c.path).chars().count() + usize::from(c.folder));
+        // What matters most comes first, and what there is something to say about is never cut.
+        let noted = |c: &Change| self.notes.range(c.path.clone()..).next().is_some_and(|(p, _)| p.starts_with(&c.path));
+        let mut changes: Vec<_> = self.changes.iter().collect();
+        changes.sort_by_key(|c| (!noted(c), c.what == What::Added));
+        let shown = max.max(changes.iter().filter(|c| noted(c)).count());
+        let width = changes.iter().take(shown).map(|c| out.path(&c.path).chars().count() + usize::from(c.folder));
         let width = width.max().unwrap_or(0).clamp(20, 48);
-        for change in self.changes.iter().take(max) {
+        for change in changes.iter().take(shown) {
             self.change(&mut out, change, width, full);
         }
-        out.more(self.changes.len(), max);
-        if self.caches.0 > 0 {
-            let size = format!("{}, {}", count(self.caches.0, "file"), bytes(self.caches.1));
+        out.more(changes.len(), shown);
+        if full {
+            self.caches.iter().for_each(|c| self.change(&mut out, c, width, full));
+        } else if !self.caches.is_empty() {
+            let added = self.caches.iter().filter(|c| c.what != What::Removed);
+            let (files, size) = added.fold((0, 0), |(n, size), c| (n + c.files, size + c.bytes));
+            let size = format!("{}, {}", count(files, "file"), bytes(size));
             out.line(&[(GREEN, "  + "), (PLAIN, &format!("{:width$}", "caches")), (DIM, &format!("  {size}"))]);
         }
 
@@ -289,20 +351,28 @@ impl Report {
             }
         }
 
-        match &self.hosts {
-            Some(hosts) if !hosts.is_empty() => {
-                out.title("It talked to");
-                let mut hosts = hosts.clone();
-                hosts.sort_by_key(|h| std::cmp::Reverse(h.bytes));
-                let width = hosts.iter().take(max).map(|h| h.name.chars().count()).max().unwrap_or(0);
-                for h in hosts.iter().take(max) {
-                    let name = format!("    {:width$}", clean(&h.name));
-                    out.line(&[(PLAIN, &name), (DIM, &format!("  {}", bytes(h.bytes)))]);
-                }
-                out.more(hosts.len(), max);
+        let mut hosts = self.hosts.clone().unwrap_or_default();
+        if !hosts.is_empty() || !self.direct.is_empty() {
+            out.title("It talked to");
+            hosts.sort_by_key(|h| std::cmp::Reverse(h.bytes));
+            let width = hosts.iter().take(max).map(|h| h.name.chars().count()).max().unwrap_or(0);
+            for h in hosts.iter().take(max) {
+                let name = format!("    {:width$}", clean(&h.name));
+                out.line(&[(PLAIN, &name), (DIM, &format!("  {}", bytes(h.bytes)))]);
             }
-            Some(_) => {}
-            None => out.title("Which hosts it talked to is unknown: your proxy is not an HTTP proxy"),
+            out.more(hosts.len(), max);
+            for d in self.direct.iter().take(max) {
+                let programs = d.programs.iter().map(|p| clean(p)).collect::<Vec<_>>().join(", ");
+                let port = clean(&d.port);
+                let what =
+                    if d.local { format!("this Mac, port {port}") } else { format!("an unknown host, port {port}") };
+                let why = if d.local || self.hosts.is_none() { "" } else { ", which went around ontrial's proxy" };
+                out.line(&[(PLAIN, "    "), (YELLOW, &what), (DIM, &format!("  {programs}{why}"))]);
+            }
+            out.more(self.direct.len(), max);
+        }
+        if self.hosts.is_none() {
+            out.title("The names of the hosts are unknown: your proxy is not an HTTP proxy");
         }
 
         out.out.push('\n');
@@ -315,12 +385,12 @@ impl Report {
         }
         if self.exit != 0 {
             out.line(&[(YELLOW, "It failed. For real it may do more than this.")]);
-            if self.attempts.is_empty() {
-                let why = "Some programs ask the system first whether they may write somewhere, and give up if not.";
+            let hosts = self.hosts.as_ref().is_some_and(|h| !h.is_empty());
+            if hosts && self.changes.is_empty() && self.attempts.is_empty() {
+                let why = "Some installers ask the system first whether they may write somewhere, and give up if not.";
                 out.line(&[(DIM, why)]);
             }
         }
-        out.line(&[(BOLD, "Nothing in your home folder was changed.")]);
         out.out
     }
 
@@ -365,8 +435,15 @@ impl Report {
             }
         }
         if change.folder {
-            for (path, note) in self.notes.iter().filter(|(p, _)| p.starts_with(&change.path)).take(5) {
+            let inside = self.notes.iter().filter(|(p, _)| p.starts_with(&change.path) && **p != change.path);
+            // Skills for agents can be many files.
+            let (many, few): (Vec<_>, Vec<_>) = inside.partition(|(_, note)| **note == AGENT);
+            let max = if full { usize::MAX } else { 5 };
+            for (path, note) in few.iter().chain(many.iter().take(max)) {
                 out.line(&[(PLAIN, &format!("      {}", out.path(path))), (YELLOW, &format!("  {note}"))]);
+            }
+            if many.len() > max {
+                out.line(&[(DIM, &format!("      … {} more", count(many.len() - max, "file")))]);
             }
         }
     }
@@ -441,6 +518,33 @@ impl Text {
     }
 }
 
+/// What undoing would do.
+pub fn undoing(receipt: &Receipt, home: &Path, color: bool) -> String {
+    let home = home.to_string_lossy().into_owned();
+    let mut out = Text { out: String::new(), color, columns: None, home, cwd: PathBuf::from("/") };
+    out.line(&[(BOLD, &clean(&receipt.command))]);
+    out.title("Undoing this would");
+    for item in &receipt.items {
+        let name = out.path(&item.path) + if item.folder { "/" } else { "" };
+        let (color, sign, what) = match (keep::step(item), item.what) {
+            (Step::Back, What::Added) if item.folder => {
+                let now = keep::count_files(&item.path);
+                let more = now.checked_sub(item.files).filter(|n| *n > 0);
+                let more = more.map(|n| format!(", {n} of them added since then")).unwrap_or_default();
+                (RED, "  - ", format!("remove it: {}{more}", count(now, "file")))
+            }
+            (Step::Back, What::Added) => (RED, "  - ", "remove it".into()),
+            (Step::Back, What::Changed) => (YELLOW, "  ~ ", "put back what was there".into()),
+            (Step::Back, What::Removed) => (GREEN, "  + ", "put it back".into()),
+            (Step::TakeOut(_), _) => (YELLOW, "  ~ ", "take out the lines it added, and keep later changes".into()),
+            (Step::Nothing, _) => (DIM, "    ", "nothing, it is gone already".into()),
+            (Step::Leave(why), _) => (YELLOW, "  ! ", format!("leave it: {why}")),
+        };
+        out.line(&[(color, sign), (PLAIN, &format!("{name:32}")), (DIM, &format!("  {what}"))]);
+    }
+    out.out
+}
+
 /// File names and log lines come from the command. Do not let them control the terminal.
 pub fn clean(text: &str) -> String {
     let hidden = |c: char| {
@@ -503,7 +607,9 @@ mod tests {
 
     #[test]
     fn temporary_files_are_not_worth_a_mention() {
-        let s = |operation: &str, target: &str| Stopped {
+        let s = |operation: &str, target: &str| Event {
+            allowed: false,
+            local: false,
             operation: operation.into(),
             target: target.into(),
             program: "p".into(),

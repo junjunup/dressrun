@@ -1,4 +1,4 @@
-//! Reads from the system log what the sandbox stopped.
+//! Reads from the system log what the sandbox stopped, or was told to report.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -6,10 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use crate::sandbox::canary_profile;
+use crate::sandbox::{LOCAL, canary_profile};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Stopped {
+pub struct Event {
+    /// Reported, but not stopped.
+    pub allowed: bool,
+    /// A connection to this Mac.
+    pub local: bool,
     /// `file-write-create`, for example.
     pub operation: String,
     /// The path, or whatever else the operation was about.
@@ -19,11 +23,11 @@ pub struct Stopped {
 
 pub struct Watcher {
     log: Option<Child>,
-    seen: Arc<Mutex<Vec<Stopped>>>,
+    seen: Arc<Mutex<Vec<Event>>>,
     profile: String,
 }
 
-const CANARY: &str = "dressrun-canary-";
+const CANARY: &str = "ontrial-canary-";
 
 impl Watcher {
     pub fn start(tag: &str) -> Watcher {
@@ -41,8 +45,8 @@ impl Watcher {
             thread::spawn(move || {
                 for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                     let Ok(event) = serde_json::from_slice::<serde_json::Value>(&line) else { continue };
-                    if let Some(stopped) = event["eventMessage"].as_str().and_then(parse) {
-                        seen.lock().unwrap().push(stopped);
+                    if let Some(event) = event["eventMessage"].as_str().and_then(parse) {
+                        seen.lock().unwrap().push(event);
                     }
                 }
             });
@@ -82,7 +86,7 @@ impl Watcher {
         false
     }
 
-    pub fn finish(mut self) -> Vec<Stopped> {
+    pub fn finish(mut self) -> Vec<Event> {
         self.stop();
         let mut all = std::mem::take(&mut *self.seen.lock().unwrap());
         all.retain(|s| !s.target.contains(CANARY));
@@ -105,14 +109,22 @@ impl Drop for Watcher {
     }
 }
 
-/// `Sandbox: touch(123) deny(1) file-write-create /a path`
-fn parse(message: &str) -> Option<Stopped> {
-    let line = message.lines().next()?.strip_prefix("Sandbox: ")?;
-    let (who, what) = line.split_once(" deny(")?;
+/// `Sandbox: touch(123) deny(1) file-write-create /a path` or
+/// `Sandbox: curl(123) allow network-outbound remote:*:443`, and our tag on the next line.
+fn parse(message: &str) -> Option<Event> {
+    let (line, tag) = message.split_once('\n').unwrap_or((message, ""));
+    let line = line.strip_prefix("Sandbox: ")?;
+    let denied = line.split_once(" deny(").and_then(|(who, what)| Some((who, what.split_once(") ")?.1)));
+    let (who, what) = denied.or_else(|| line.split_once(") allow "))?;
     let (program, _pid) = who.rsplit_once('(')?;
-    let (_, what) = what.split_once(") ")?;
     let (operation, target) = what.split_once(' ').unwrap_or((what, ""));
-    Some(Stopped { operation: operation.trim_end_matches('*').into(), target: target.into(), program: program.into() })
+    Some(Event {
+        allowed: denied.is_none(),
+        local: tag.contains(LOCAL),
+        operation: operation.trim_end_matches('*').into(),
+        target: target.into(),
+        program: program.into(),
+    })
 }
 
 #[cfg(test)]
@@ -126,7 +138,9 @@ mod tests {
         let s = parse("Sandbox: My App (x)(9) deny(1) process-exec* /usr/bin/sudo\ntag").unwrap();
         assert_eq!((&*s.program, &*s.operation, &*s.target), ("My App (x)", "process-exec", "/usr/bin/sudo"));
         let s = parse("Sandbox: open(9) deny(1) lsopen\ntag").unwrap();
-        assert_eq!((&*s.operation, &*s.target), ("lsopen", ""));
+        assert_eq!((&*s.operation, &*s.target, s.allowed), ("lsopen", "", false));
+        let s = parse("Sandbox: curl(9) allow network-outbound remote:*:443\ntag to this Mac\nmore").unwrap();
+        assert_eq!((&*s.program, &*s.target, s.allowed, s.local), ("curl", "remote:*:443", true, true));
         assert_eq!(parse("something else"), None);
     }
 }

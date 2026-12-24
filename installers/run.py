@@ -2,7 +2,7 @@
 
 Usage: run.py DRESSRUN OUTPUT_FOLDER [--for-real]
 
-With --for-real every installer is run without dressrun afterwards, to see whether it does what the
+With --for-real every installer is run without ontrial afterwards, to see whether it does what the
 rehearsal said. That installs all of them, so it only works on a CI machine, which is thrown away.
 """
 
@@ -53,7 +53,7 @@ def state(home):
 
 
 def difference(before, after):
-    """The same as dressrun reports: new folders as a whole, with the number of files in them."""
+    """The same as ontrial reports: new folders as a whole, with the number of files in them."""
     changes = {}
     for path in sorted(after):
         if path in before:
@@ -65,11 +65,11 @@ def difference(before, after):
     return changes
 
 
-def rehearse(dressrun, out, name, url, command):
+def rehearse(ontrial, out, name, url, command):
     home = out / "homes" / name.replace(" ", "-")
     new_home(home)
     before = state(home)
-    code, stdout, stderr = run([dressrun, "--json", command], home)
+    code, stdout, stderr = run([ontrial, "--json", command], home)
     try:
         report = json.loads(stdout) if code is not None else {"error": "timeout"}
     except ValueError:
@@ -95,7 +95,7 @@ def for_real(out, report, command):
 
 
 def main():
-    dressrun, out = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
+    ontrial, out = os.path.abspath(sys.argv[1]), pathlib.Path(sys.argv[2]).resolve()
     really = "--for-real" in sys.argv[3:]
     if really and os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("--for-real would install all of this on your Mac")
@@ -105,7 +105,7 @@ def main():
     (out / "system.txt").write_text(f"macOS {version} on {chip}")
     rows = [line.split("\t") for line in (HERE / "list.tsv").read_text().splitlines()]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        reports = list(pool.map(lambda row: rehearse(dressrun, out, *row), rows))
+        reports = list(pool.map(lambda row: rehearse(ontrial, out, *row), rows))
         if really:
             pairs = [(r, row[2]) for r, row in zip(reports, rows) if "error" not in r]
             list(pool.map(lambda pair: for_real(out, *pair), pairs))

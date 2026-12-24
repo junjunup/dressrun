@@ -22,7 +22,7 @@ jobs:
           mkdir dist
           bin=target/${{ matrix.target }}/release
           cp LICENSE "$bin/"
-          tar -C "$bin" -czf "dist/dressrun-${{ matrix.target }}.tar.gz" dressrun LICENSE
+          tar -C "$bin" -czf "dist/ontrial-${{ matrix.target }}.tar.gz" ontrial LICENSE
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
@@ -45,7 +45,7 @@ jobs:
         run: |
           git fetch origin main && git switch main
           mkdir -p Formula
-          scripts/formula.sh "${GITHUB_REF_NAME#v}" dist/SHA256SUMS > Formula/dressrun.rb
+          scripts/formula.sh "${GITHUB_REF_NAME#v}" dist/SHA256SUMS > Formula/ontrial.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula

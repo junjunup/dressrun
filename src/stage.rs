@@ -6,9 +6,11 @@
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::{fs, io, process, thread, time};
+use std::{env, fs, io, process, thread, time};
 
 /// Folders with more entries than this are linked instead of copied.
 const MAX_FOLDER: usize = 40_000;
@@ -33,21 +35,55 @@ const SECRETS: &[&str] = &[
     ".kube",
     ".docker",
     ".netrc",
+    ".pgpass",
+    ".my.cnf",
     ".pypirc",
     ".git-credentials",
     ".password-store",
+    ".vault-token",
+    ".env",
+    ".boto",
+    ".s3cfg",
+    ".oci",
     ".config/gh",
+    ".config/glab-cli",
     ".config/gcloud",
     ".config/op",
+    ".config/doctl",
+    ".config/rclone",
+    ".config/sops",
+    ".config/git/credentials",
+    ".terraform.d/credentials.tfrc.json",
+    ".gem/credentials",
+    ".cargo/credentials",
     ".cargo/credentials.toml",
     ".claude/.credentials.json",
     ".codex/auth.json",
+    ".gemini/oauth_creds.json",
     "Library/Keychains",
     "Library/Cookies",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Safari",
+    "Library/Containers/com.apple.Safari",
     "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Google/Chrome Beta",
+    "Library/Application Support/Google/Chrome Canary",
     "Library/Application Support/BraveSoftware",
     "Library/Application Support/Firefox",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Arc",
+    "Library/Application Support/Vivaldi",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/com.operasoftware.Opera",
+    "Library/Application Support/1Password",
+    "Library/Application Support/Bitwarden",
 ];
+
+/// What was typed before, passwords included. Not readable either, but shells like to have theirs, so
+/// they get an empty one.
+const HISTORIES: &[&str] =
+    &[".bash_history", ".zsh_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history"];
 
 pub struct Stage {
     pub root: PathBuf,
@@ -62,11 +98,14 @@ pub struct Stage {
     /// The folder the command was started in could not be copied.
     pub cwd_read_only: bool,
     pub secrets: Vec<PathBuf>,
+    /// Files on the stage that are not like the original.
+    pub altered: Vec<PathBuf>,
+    pub histories: Vec<PathBuf>,
 }
 
 impl Stage {
     pub fn build(real_home: &Path, cwd: &Path) -> io::Result<Stage> {
-        let base = real_home.join("Library/Caches/dressrun");
+        let base = base(real_home);
         fs::create_dir_all(&base)?;
         sweep(&base);
         let nanos = time::SystemTime::now().duration_since(time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
@@ -82,6 +121,8 @@ impl Stage {
             project: None,
             cwd_read_only: false,
             secrets: Vec::new(),
+            altered: Vec::new(),
+            histories: Vec::new(),
         };
         if let Err(e) = stage.fill(cwd) {
             stage.remove();
@@ -98,7 +139,7 @@ impl Stage {
         self.place_cwd(cwd)
     }
 
-    fn fill_home(&self) -> io::Result<()> {
+    fn fill_home(&mut self) -> io::Result<()> {
         let mut jobs = Vec::new();
         for entry in fs::read_dir(&self.real_home)?.flatten() {
             let name = entry.file_name();
@@ -128,7 +169,8 @@ impl Stage {
                     if kept.len() == text.lines().count() {
                         clone(&from, &to)?;
                     } else {
-                        fs::write(to, kept.join("\n") + "\n")?;
+                        fs::write(&to, kept.join("\n") + "\n")?;
+                        self.altered.push(to);
                     }
                 }
                 _ => jobs.push((from, to)),
@@ -141,7 +183,7 @@ impl Stage {
     /// Replace copied secrets by links to the originals, which the sandbox does not let anyone
     /// read. That way an attempt to read them shows up under the path people know.
     fn hide_secrets(&mut self) -> io::Result<()> {
-        for secret in SECRETS {
+        for secret in SECRETS.iter().chain(HISTORIES) {
             let real = self.real_home.join(secret);
             if fs::symlink_metadata(&real).is_err() {
                 continue;
@@ -157,7 +199,12 @@ impl Stage {
                 } else {
                     fs::remove_file(&staged)?;
                 }
-                symlink(&real, &staged)?;
+                if HISTORIES.contains(secret) {
+                    fs::write(&staged, "")?;
+                    self.histories.push(staged);
+                } else {
+                    symlink(&real, &staged)?;
+                }
             }
             // The sandbox compares resolved paths.
             self.secrets.push(real.canonicalize().unwrap_or(real));
@@ -241,6 +288,11 @@ impl Stage {
         path.to_path_buf()
     }
 
+    /// Whether a text mentions a path on the stage.
+    pub fn is_mentioned(&self, text: &str) -> bool {
+        text.contains(&*self.root.to_string_lossy())
+    }
+
     /// The same for a text that mentions such paths.
     pub fn real_text(&self, text: &str) -> String {
         let mut text = text.replace(&*self.home.to_string_lossy(), &self.real_home.to_string_lossy());
@@ -265,12 +317,41 @@ impl Stage {
         moved.collect::<Vec<_>>().join(":")
     }
 
-    pub fn remove(&self) {
-        let list = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        let parts: Vec<PathBuf> = list(&self.home);
-        in_parallel(parts, |part| remove_tree(&part));
-        remove_tree(&self.root);
+    /// Remove the stage, in the background if possible. With many files it takes a few seconds, and
+    /// nobody has to wait for that.
+    pub fn strike(self) {
+        let remover = env::current_exe().and_then(|exe| {
+            let mut command = Command::new(exe);
+            command.arg("--strike").arg(&self.root).current_dir("/");
+            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            // Its own session, so that closing the terminal does not end it.
+            unsafe { command.pre_exec(|| if libc::setsid() < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }) };
+            command.spawn()
+        });
+        if remover.is_err() {
+            self.remove();
+        }
     }
+
+    pub fn remove(&self) {
+        strike(&self.root);
+    }
+}
+
+/// Remove the stage at `root`.
+pub fn strike(root: &Path) {
+    let parts: Vec<_> = fs::read_dir(root.join("home")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    in_parallel(parts, |part| remove_tree(&part));
+    remove_tree(root);
+}
+
+/// Whether `root` is a stage in `real_home`, and not a link or something else.
+pub fn is_stage(root: &Path, real_home: &Path) -> bool {
+    root.parent() == Some(&base(real_home)) && fs::symlink_metadata(root).is_ok_and(|m| m.is_dir())
+}
+
+fn base(real_home: &Path) -> PathBuf {
+    real_home.join("Library/Caches/ontrial")
 }
 
 /// Do something with each of `jobs`, several at a time.
@@ -331,7 +412,7 @@ fn entries(dir: &Path, max: usize) -> Option<usize> {
 }
 
 /// Copy a file, link or folder without copying its data.
-fn clone(from: &Path, to: &Path) -> io::Result<()> {
+pub fn clone(from: &Path, to: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let (c_from, c_to) = (c(from)?, c(to)?);
     if unsafe { libc::clonefile(c_from.as_ptr(), c_to.as_ptr(), CLONE_NOFOLLOW) } == 0 {
@@ -377,7 +458,7 @@ fn remove_tree(path: &Path) {
     remove();
 }
 
-/// Remove stages whose dressrun was killed before it could clean up.
+/// Remove stages whose ontrial was killed before it could clean up.
 fn sweep(base: &Path) {
     for entry in fs::read_dir(base).into_iter().flatten().flatten() {
         let name = entry.file_name();

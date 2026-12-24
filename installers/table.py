@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).parent.parent
 HEAD = """# What install scripts do to your Mac
 
 These are the official install commands of {count} popular tools. Each was [rehearsed](installers/run.py) with
-dressrun on {date}, on a clean Mac: {system}.
+ontrial on {date}, on a clean Mac: {system}.
 The home folder had a `.zshrc` and a `.bash_profile` of one line each.
 {check}
 Editing `.zshrc` is how most tools get onto your `PATH`, so there is nothing wrong with it. It is just good
@@ -20,13 +20,13 @@ to know.
 |---|--:|---|---|
 """
 CHECK = """
-**{count} got to the end. Then we ran them without dressrun, and {same} of them changed the same places in the
+**{count} got to the end. Then we ran them without ontrial, and {same} of them changed the same places in the
 home folder as in the rehearsal:** the same files, and the same new folders. (A new folder counts as one place.
 Its files were not compared one by one.)
 """
 TAIL = """
 ¹ Ended early, because it wants more than the home folder. For real it does more than you see here.
-² Fails on this machine without dressrun as well.
+² Fails on this machine without ontrial as well.
 
 To add one, put its command into [`installers/list.tsv`](installers/list.tsv).
 """

@@ -30,8 +30,12 @@ const HELPERS: &[&str] = &[
 /// The service that holds the clipboard.
 pub const CLIPBOARD: &str = "com.apple.pasteboard.1";
 
-/// `tag` ends up in the log next to everything that was stopped. Later rules win.
-pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
+/// Marks connections to this Mac itself in the log, which does not say where one goes.
+pub const LOCAL: &str = "to this Mac";
+
+/// `tag` ends up in the log next to everything that was stopped. Later rules win. `proxy` is the port
+/// of ours, or None if there is none.
+pub fn profile(stage: &Stage, tag: &str, network: bool, proxy: Option<u16>) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n");
     let stopped = format!("(with message \"{tag}\")");
 
@@ -74,7 +78,15 @@ pub fn profile(stage: &Stage, tag: &str, network: bool) -> String {
     let helpers: String = HELPERS.iter().map(|h| format!(" (literal {})", quote(h.as_ref()))).collect();
     let _ = writeln!(p, "(deny process-exec {stopped}{helpers})");
 
-    if !network {
+    if network {
+        // Not every program asks the proxy. Have the log tell about the others.
+        let _ = writeln!(p, "(allow network-outbound (with report) {stopped} (remote ip))");
+        let local = format!("(with message \"{tag} {LOCAL}\") (remote ip \"localhost:*\")");
+        let _ = writeln!(p, "(allow network-outbound (with report) {local})");
+        if let Some(port) = proxy {
+            let _ = writeln!(p, "(allow network-outbound (remote ip \"localhost:{port}\"))");
+        }
+    } else {
         let _ = writeln!(p, "(deny network-outbound {stopped} (remote ip))");
     }
     p

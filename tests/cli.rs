@@ -6,7 +6,8 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::{env, fs, process};
+use std::time::{Duration, Instant};
+use std::{env, fs, process, thread};
 
 use serde_json::Value;
 
@@ -17,7 +18,7 @@ type State = BTreeMap<PathBuf, (u32, i64, i64, Vec<u8>)>;
 impl Home {
     fn new() -> Home {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("dressrun-test-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("ontrial-test-{}-{}", process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let dir = env::temp_dir().canonicalize().unwrap().join(name);
         fs::create_dir(&dir).unwrap();
         Home(dir)
@@ -31,7 +32,7 @@ impl Home {
     }
 
     fn command(&self, cwd: &str) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_dressrun"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ontrial"));
         command
             .env("HOME", &self.0)
             .env("SHELL", "/bin/bash")
@@ -73,8 +74,13 @@ impl Home {
         let before = self.state();
         let output = self.command(cwd).args(args).output().unwrap();
         assert!(before == self.state(), "the home folder was changed");
-        let stages = fs::read_dir(self.0.join("Library/Caches/dressrun")).unwrap().count();
-        assert_eq!(stages, 0, "the stage was not removed");
+        // That happens in the background.
+        let stages = || fs::read_dir(self.0.join("Library/Caches/ontrial")).unwrap().count();
+        let begin = Instant::now();
+        while stages() > 0 {
+            assert!(begin.elapsed() < Duration::from_secs(10), "the stage was not removed");
+            thread::sleep(Duration::from_millis(10));
+        }
         output
     }
 
@@ -136,7 +142,7 @@ fn an_installer() {
     // The line has the path it would have for real.
     assert_eq!(r.lines(1), [format!("+export PATH={}.foo/bin:$PATH", r.home)]);
     assert_eq!(r.json["notes"][0]["note"], "runs in every new shell");
-    assert_eq!(r.json["caches"]["files"], 1);
+    assert_eq!(r.json["caches"][0]["files"], 1);
     assert_eq!(r.json["commands"][0]["name"], "foo");
     assert_eq!(r.json["commands"][0]["existing"], Value::Null);
     assert_eq!(r.json["commands"][1]["existing"], "/usr/bin/git");
@@ -205,19 +211,19 @@ fn nothing_gets_done_outside_the_sandbox() {
     let r = home.run(&format!(
         "sudo -n true; launchctl list; osascript -e 1; crontab -l; open -g -a TextEdit; diskutil list
          cp /bin/launchctl copy && ./copy list && echo 'the copy works'; echo \"clipboard: [$(pbpaste)]\"
-         defaults write com.dressrun.test k v; kill {}; true",
+         defaults write com.ontrial.test k v; kill {}; true",
         victim.id()
     ));
     let alive = victim.try_wait().unwrap().is_none();
     let _: Result<(), _> = victim.kill();
     let _ = Child::wait(&mut victim);
     assert!(alive, "the command could end other programs");
-    let defaults = Command::new("/usr/bin/defaults").args(["read", "com.dressrun.test"]).output().unwrap();
+    let defaults = Command::new("/usr/bin/defaults").args(["read", "com.ontrial.test"]).output().unwrap();
     assert!(!defaults.status.success(), "the command could change settings");
     assert!(!r.stderr.contains("the copy works"), "{}", r.stderr);
     assert!(r.stderr.contains("clipboard: []"));
     let expected = [
-        "change the settings of com.dressrun.test",
+        "change the settings of com.ontrial.test",
         "open an app or a web page",
         "run crontab",
         "run diskutil",
@@ -246,7 +252,7 @@ fn local_services_are_out_of_reach() {
 
 #[test]
 fn others_temporary_files_are_safe_and_new_ones_work() {
-    let theirs = env::temp_dir().join(format!("dressrun-theirs-{}", process::id()));
+    let theirs = env::temp_dir().join(format!("ontrial-theirs-{}", process::id()));
     fs::write(&theirs, "original").unwrap();
     let home = Home::new();
     let r = home.run(&format!(
@@ -262,7 +268,7 @@ fn others_temporary_files_are_safe_and_new_ones_work() {
 
 #[test]
 fn a_failure_is_explained() {
-    let theirs = env::temp_dir().canonicalize().unwrap().join(format!("dressrun-theirs-too-{}", process::id()));
+    let theirs = env::temp_dir().canonicalize().unwrap().join(format!("ontrial-theirs-too-{}", process::id()));
     fs::write(&theirs, "original").unwrap();
     let home = Home::new();
     let quiet = home.run(&format!("echo x > {}; true", theirs.display()));
@@ -342,13 +348,13 @@ fn background_programs_are_ended() {
     let loops = "while :; do sleep 0.2; done";
     // The first mentions the stage, the second only works there.
     let r = home.run(&format!(
-        "echo '{loops}' > s; bash ~/s dressrun-test-1 >/dev/null 2>&1 & bash ./s dressrun-test-2 >/dev/null 2>&1 & sleep 1"
+        "echo '{loops}' > s; bash ~/s ontrial-test-1 >/dev/null 2>&1 & bash ./s ontrial-test-2 >/dev/null 2>&1 & sleep 1"
     ));
     let left = r.json["left_running"].to_string();
-    assert!(left.contains("dressrun-test-1") && left.contains("dressrun-test-2"), "{left}");
+    assert!(left.contains("ontrial-test-1") && left.contains("ontrial-test-2"), "{left}");
     let ps = Command::new("/bin/ps").args(["-xww", "-o", "command="]).output().unwrap();
     let ps = String::from_utf8_lossy(&ps.stdout);
-    assert!(!ps.lines().any(|l| l.starts_with("bash") && l.contains("dressrun-test-")), "{ps}");
+    assert!(!ps.lines().any(|l| l.starts_with("bash") && l.contains("ontrial-test-")), "{ps}");
 }
 
 #[test]
@@ -384,11 +390,81 @@ fn the_text_report() {
     let output =
         home.output("", &["echo b >> ~/.zshrc; touch /opt/nope; printf x > \"$(printf 'evil\\033[2J')\"; exit 1"]);
     let text = String::from_utf8(output.stdout).unwrap();
-    for expected in
-        [", exit code 1", "~ ~/.zshrc", "+ b", "! write /opt/nope", "~/evil\u{fffd}[2J", "Nothing in your home folder"]
-    {
+    for expected in [
+        ", exit code 1",
+        "~ ~/.zshrc",
+        "+ b",
+        "! write /opt/nope",
+        "~/evil\u{fffd}[2J",
+        "Your home folder is as it was",
+    ] {
         assert!(text.contains(expected), "{expected:?} is not in:\n{text}");
     }
     assert!(!text.contains('\x1b'));
     assert!(!Path::new("/opt/nope").exists());
+}
+
+#[test]
+fn keep_and_undo() {
+    let home = Home::new();
+    home.write(".zshrc", "a\n").write("old", "1\n").write(".local/bin/x", "1\n");
+    let before = home.state();
+    let script = "mkdir -p ~/.t/bin; echo \"dir=$HOME/.t\" > ~/.t/conf; ln -s ~/.t/conf ~/.t/bin/link
+         echo \"path $HOME/.t/bin\" >> ~/.zshrc; rm ~/old; echo 2 > ~/.local/bin/x; mkdir -p ~/.config/t; echo 1 > ~/.config/t/a";
+    let run = |args: &[&str]| home.command("").args(args).output().unwrap();
+    assert!(run(&["--keep", script]).status.success());
+    let read = |path: &str| fs::read_to_string(home.0.join(path)).unwrap();
+    let real = home.0.display();
+    assert_eq!(read(".zshrc"), format!("a\npath {real}/.t/bin\n"));
+    assert_eq!((read(".t/bin/link"), read(".local/bin/x")), (format!("dir={real}/.t\n"), "2\n".into()));
+    assert!(!home.0.join("old").exists());
+    assert!(run(&["undo"]).status.success());
+    // Folders get a new date when something in them comes and goes.
+    let dated = |state: State| -> State {
+        let undated = |(path, (mode, a, b, data)): (PathBuf, _)| {
+            let folder = path.is_dir();
+            (path, if folder { (mode, 0, 0, data) } else { (mode, a, b, data) })
+        };
+        state.into_iter().map(undated).collect()
+    };
+    assert!(dated(before) == dated(home.state()), "undoing did not bring back what was there");
+}
+
+#[test]
+fn undoing_spares_later_changes() {
+    let home = Home::new();
+    home.write(".zshrc", "a\n").write("b", "1\n");
+    let run = |args: &[&str]| home.command("").args(args).output().unwrap();
+    assert!(run(&["--keep", "echo new >> ~/.zshrc; echo 2 > ~/b"]).status.success());
+    home.write(".zshrc", "a\nnew\nlater\n").write("b", "3\n");
+    assert_eq!(run(&["undo", "1"]).status.code(), Some(1));
+    let read = |path: &str| fs::read_to_string(home.0.join(path)).unwrap();
+    assert_eq!((read(".zshrc"), read("b")), ("a\nlater\n".into(), "3\n".into()));
+}
+
+#[test]
+fn nothing_is_kept_if_something_was_stopped() {
+    let home = Home::new();
+    let output = home.output("", &["--keep", "echo 1 > ~/a; touch /opt/nope; true"]);
+    assert_eq!(output.status.code(), Some(125));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stopped when it tried to write"));
+}
+
+#[test]
+fn connections_around_the_proxy_are_reported() {
+    let home = Home::new();
+    let r = home.run("curl -s --noproxy '*' -m 5 http://127.0.0.1:9/; true");
+    assert_eq!(
+        (&r.json["direct_connections"][0]["port"], &r.json["direct_connections"][0]["this_mac"]),
+        (&"9".into(), &true.into())
+    );
+}
+
+#[test]
+fn startup_files_are_never_cut_from_the_report() {
+    let home = Home::new();
+    home.write(".zshrc", "a\n");
+    let output = home.output("", &["for i in $(seq 1 30); do echo x > ~/.a$i; done; echo b >> ~/.zshrc"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("~/.zshrc") && text.contains("+ b"), "{text}");
 }

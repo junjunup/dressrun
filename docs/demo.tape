@@ -20,7 +20,7 @@ Wait
 Show
 
 Sleep 500ms
-Type "dressrun 'curl -fsSL https://bun.sh/install | bash'"
+Type "ontrial 'curl -fsSL https://bun.sh/install | bash'"
 Sleep 400ms
 Enter
 Wait+Screen@90s /Run it for real/

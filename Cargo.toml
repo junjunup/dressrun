@@ -1,17 +1,18 @@
 [package]
-name = "dressrun"
+name = "ontrial"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "See what an install script would do to your Mac, before it does it."
 license = "MIT"
-repository = "https://github.com/junjunup/dressrun"
+repository = "https://github.com/junjunup/ontrial"
 readme = "README.md"
 keywords = ["macos", "sandbox", "dry-run", "installer", "cli"]
 categories = ["command-line-utilities"]
 include = ["src/**", "tests/**", "README.md", "LICENSE"]
 
 [dependencies]
+memchr = "2"
 libc = "0.2"
 serde_json = "1"
 similar = "2"

@@ -15,14 +15,14 @@ jobs:
     steps:
       - name: Homebrew
         run: |
-          brew tap junjunup/dressrun https://github.com/junjunup/dressrun
-          brew install junjunup/dressrun/dressrun
-          brew test dressrun
-          dressrun 'echo "export A=1" >> ~/.zprofile' | tee report
+          brew tap junjunup/ontrial https://github.com/junjunup/ontrial
+          brew install junjunup/ontrial/ontrial
+          brew test ontrial
+          ontrial 'echo "export A=1" >> ~/.zprofile' | tee report
           grep -q "export A=1" report
           if grep -q "export A=1" ~/.zprofile; then exit 1; fi
       - name: Install script
         if: ${{ !cancelled() }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/junjunup/dressrun/main/install.sh | sh
-          ~/.local/bin/dressrun --version
+          curl -fsSL https://raw.githubusercontent.com/junjunup/ontrial/main/install.sh | sh
+          ~/.local/bin/ontrial --version
