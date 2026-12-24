@@ -425,7 +425,8 @@ fn keep_and_undo() {
             let folder = path.is_dir();
             (path, if folder { (mode, 0, 0, data) } else { (mode, a, b, data) })
         };
-        state.into_iter().map(undated).collect()
+        // The receipts and what was removed are in there.
+        state.into_iter().filter(|(path, _)| !path.starts_with(home.0.join("Library"))).map(undated).collect()
     };
     assert!(dated(before) == dated(home.state()), "undoing did not bring back what was there");
 }
